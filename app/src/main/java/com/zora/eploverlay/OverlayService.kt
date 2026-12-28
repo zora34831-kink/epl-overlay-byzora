@@ -31,6 +31,7 @@ class OverlayService : Service() {
     companion object {
         const val ACTION_SHOW = "com.zora.eploverlay.SHOW"
         const val ACTION_HIDE = "com.zora.eploverlay.HIDE"
+        const val ACTION_TIMER_UPDATE = "com.zora.eploverlay.TIMER_UPDATE"
         private const val CHANNEL = "zora_overlay_channel"
         private const val NOTIFICATION_ID = 2601
     }
@@ -39,6 +40,7 @@ class OverlayService : Service() {
     private var overlay: LinearLayout? = null
     private val handler = Handler(Looper.getMainLooper())
     private var hideEvent: Runnable? = null
+    private var clockView: TextView? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -67,6 +69,7 @@ class OverlayService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_SHOW -> render(intent)
+            ACTION_TIMER_UPDATE -> clockView?.text = intent.getStringExtra("minute") ?: "00:00"
         }
         return START_NOT_STICKY
     }
@@ -98,7 +101,8 @@ class OverlayService : Service() {
             setPadding(0, dp(7), 0, dp(5))
         }
         top.addView(text("ZORA  /  LIVE", 10, Color.rgb(210, 255, 70), true), LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(text(minute, 12, Color.WHITE, true))
+        clockView = text(minute, 12, Color.WHITE, true)
+        top.addView(clockView)
         root.addView(top)
 
         if (type == "GOAL") {
@@ -249,6 +253,7 @@ class OverlayService : Service() {
         hideEvent = null
         overlay?.let { it.clearAnimation(); try { wm.removeView(it) } catch (_: Exception) {} }
         overlay = null
+        clockView = null
     }
 
     private fun text(value: String, size: Int, color: Int, bold: Boolean) = TextView(this).apply {
