@@ -9,8 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
@@ -29,10 +27,12 @@ class MainActivity : Activity() {
     private lateinit var assist: EditText
     private lateinit var playerOut: EditText
     private lateinit var playerIn: EditText
+    private var playerPhoto: Uri? = null
 
     private val purple = Color.rgb(55, 26, 82)
     private val ink = Color.rgb(25, 18, 34)
     private val lime = Color.rgb(210, 255, 70)
+    private val photoRequest = 721
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,12 +50,11 @@ class MainActivity : Activity() {
         scroll.addView(page)
         setContentView(scroll)
 
-        val brand = TextView(this).apply {
+        page.addView(TextView(this).apply {
             text = "ZORA  /  MATCH GRAPHICS"
             setTextColor(lime); textSize = 12f; typeface = Typeface.DEFAULT_BOLD
             letterSpacing = .16f
-        }
-        page.addView(brand)
+        })
         page.addView(TextView(this).apply {
             text = "EPL OVERLAY 2026"
             setTextColor(Color.WHITE); textSize = 29f
@@ -63,7 +62,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(5), 0, dp(2))
         })
         page.addView(TextView(this).apply {
-            text = "MANUAL BROADCAST CONTROL  •  VERSION 1.0.0"
+            text = "MANUAL BROADCAST CONTROL  •  ANIMATED GRAPHICS"
             setTextColor(0xFFBDB4C7.toInt()); textSize = 10f
         })
         page.addView(section("MATCH SETUP"))
@@ -78,7 +77,8 @@ class MainActivity : Activity() {
         page.addView(section("GOAL EVENT"))
         scorer = field(page, "GOALSCORER", "Player name")
         assist = field(page, "ASSIST (OPTIONAL)", "Player name")
-        actionButton(page, "SHOW GOAL GRAPHIC", lime, ink) { sendOverlay("GOAL") }
+        actionButton(page, "CHOOSE PLAYER PHOTO", 0xFF3B3542.toInt(), Color.WHITE) { choosePhoto() }
+        actionButton(page, "SHOW ANIMATED GOAL", lime, ink) { sendOverlay("GOAL") }
 
         page.addView(section("SUBSTITUTION"))
         playerOut = field(page, "PLAYER OFF", "Player name")
@@ -88,7 +88,7 @@ class MainActivity : Activity() {
         }
 
         page.addView(section("SCOREBOARD"))
-        actionButton(page, "SHOW SCORE OVERLAY", Color.WHITE, purple) {
+        actionButton(page, "SHOW ANIMATED SCORE", Color.WHITE, purple) {
             sendOverlay("SCORE")
         }
         actionButton(page, "HIDE OVERLAY", 0xFF3B3542.toInt(), Color.WHITE) {
@@ -96,10 +96,33 @@ class MainActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
         }
         page.addView(TextView(this).apply {
-            text = "Tip: izinkan 'Display over other apps' agar grafis dapat tampil di atas pemutar video. Semua skor dan kejadian diatur manual."
+            text = "Pilih foto pemain dari galeri untuk grafik GOAL. Overlay dapat digeser dan animasi tampil otomatis."
             setTextColor(0xFFAAA1B4.toInt()); textSize = 12f
             setPadding(0, dp(16), 0, 0)
         })
+    }
+
+    private fun choosePhoto() {
+        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        startActivityForResult(pick, photoRequest)
+    }
+
+    @Deprecated("Legacy callback used for broad Android compatibility")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == photoRequest && resultCode == RESULT_OK) {
+            data?.data?.let { uri ->
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Exception) {}
+                playerPhoto = uri
+                Toast.makeText(this, "Foto pemain dipilih", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun section(label: String): TextView = TextView(this).apply {
@@ -124,7 +147,6 @@ class MainActivity : Activity() {
             setPadding(dp(12), 0, dp(12), 0)
             background = rounded(0xFF30263A.toInt(), 10)
             if (label.contains("SCORE")) inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            if (label == "MATCH TIME") inputType = android.text.InputType.TYPE_CLASS_TEXT
         }
         wrap.addView(edit, LinearLayout.LayoutParams(-1, dp(48)))
         val lp = if (compact) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-1, -2)
@@ -160,6 +182,7 @@ class MainActivity : Activity() {
             putExtra("assist", value(assist, ""))
             putExtra("off", value(playerOut, "PLAYER OFF"))
             putExtra("on", value(playerIn, "PLAYER ON"))
+            playerPhoto?.let { putExtra("photo", it.toString()) }
         }
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
     }
