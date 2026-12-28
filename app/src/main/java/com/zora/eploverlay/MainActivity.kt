@@ -8,6 +8,9 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.Button
@@ -28,6 +31,21 @@ class MainActivity : Activity() {
     private lateinit var playerOut: EditText
     private lateinit var playerIn: EditText
     private var playerPhoto: Uri? = null
+    private lateinit var timerLabel: TextView
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private var elapsedSeconds = 0L
+    private var startedAt = 0L
+    private var timerRunning = false
+    private val timerPrefs by lazy { getSharedPreferences("match_clock", MODE_PRIVATE) }
+    private val timerTick = object : Runnable {
+        override fun run() {
+            if (timerRunning) {
+                timerLabel.text = timerText()
+                publishTimer()
+                timerHandler.postDelayed(this, 1000L)
+            }
+        }
+    }
 
     private val purple = Color.rgb(55, 26, 82)
     private val ink = Color.rgb(25, 18, 34)
@@ -38,6 +56,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = ink
         window.navigationBarColor = ink
+        elapsedSeconds = timerPrefs.getLong("elapsed", 0L)
+        timerRunning = timerPrefs.getBoolean("running", false)
+        startedAt = timerPrefs.getLong("started_at", 0L)
+        if (timerRunning && startedAt > 0L) timerHandler.post(timerTick) else timerRunning = false
         buildScreen()
     }
 
@@ -72,7 +94,23 @@ class MainActivity : Activity() {
         homeScore = field(scoreRow, "HOME SCORE", "0", true)
         awayScore = field(scoreRow, "AWAY SCORE", "0", true)
         page.addView(scoreRow)
-        minute = field(page, "MATCH TIME", "00:00")
+        page.addView(section("LIVE MATCH CLOCK"))
+        timerLabel = TextView(this).apply {
+            text = timerText(); textSize = 30f; typeface = Typeface.DEFAULT_BOLD
+            setTextColor(lime); gravity = android.view.Gravity.CENTER
+            background = rounded(0xFF30263A.toInt(), 12)
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+        }
+        page.addView(timerLabel, LinearLayout.LayoutParams(-1, -2))
+        actionButton(page, "KICK-OFF / RESUME", lime, ink) { startTimer() }
+        actionButton(page, "PAUSE", 0xFF3B3542.toInt(), Color.WHITE) { pauseTimer() }
+        val periodRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        actionButton(periodRow, "HALF-TIME", 0xFF59416F.toInt(), Color.WHITE) { halfTime() }
+        actionButton(periodRow, "SECOND HALF", 0xFF59416F.toInt(), Color.WHITE) { secondHalf() }
+        page.addView(periodRow)
+        actionButton(page, "FULL-TIME", 0xFF7A48B8.toInt(), Color.WHITE) { fullTime() }
+        actionButton(page, "RESET MATCH CLOCK", 0xFF3B3542.toInt(), Color.WHITE) { resetTimer() }
+        minute = field(page, "MANUAL TIME OVERRIDE (OPTIONAL)", "00:00")
 
         page.addView(section("GOAL EVENT"))
         scorer = field(page, "GOALSCORER", "Player name")
@@ -177,7 +215,7 @@ class MainActivity : Activity() {
             putExtra("away", value(away, "AWAY"))
             putExtra("hs", value(homeScore, "0"))
             putExtra("as", value(awayScore, "0"))
-            putExtra("minute", value(minute, "00:00"))
+            putExtra("minute", if (timerRunning || elapsedSeconds > 0L) timerText() else value(minute, "00:00"))
             putExtra("scorer", value(scorer, "GOAL"))
             putExtra("assist", value(assist, ""))
             putExtra("off", value(playerOut, "PLAYER OFF"))
@@ -185,6 +223,93 @@ class MainActivity : Activity() {
             playerPhoto?.let { putExtra("photo", it.toString()) }
         }
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+    }
+
+    private fun currentSeconds(): Long =
+        elapsedSeconds + if (timerRunning) ((SystemClock.elapsedRealtime() - startedAt) / 1000L).coerceAtLeast(0L) else 0L
+
+    private fun timerText(): String {
+        val total = currentSeconds()
+        val mins = total / 60L
+        val secs = total % 60L
+        return when {
+            mins > 90L -> "90+${mins - 90L}'"
+            mins >= 90L -> "90:${secs.toString().padStart(2, '0')}"
+            mins > 45L -> "45+${mins - 45L}'"
+            mins >= 45L -> "45:${secs.toString().padStart(2, '0')}"
+            else -> "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}"
+        }
+    }
+
+    private fun saveTimer() {
+        timerPrefs.edit().putLong("elapsed", elapsedSeconds).putBoolean("running", timerRunning)
+            .putLong("started_at", startedAt).apply()
+    }
+
+    private fun publishTimer() {
+        if (!::timerLabel.isInitialized) return
+        val value = timerText()
+        timerLabel.text = value
+        val intent = Intent(this, OverlayService::class.java).setAction(OverlayService.ACTION_TIMER_UPDATE)
+            .putExtra("minute", value)
+        try { startService(intent) } catch (_: Exception) {}
+        saveTimer()
+    }
+
+    private fun startTimer() {
+        if (timerRunning) return
+        timerRunning = true
+        startedAt = SystemClock.elapsedRealtime()
+        saveTimer()
+        timerHandler.removeCallbacks(timerTick)
+        timerHandler.post(timerTick)
+    }
+
+    private fun pauseTimer() {
+        if (!timerRunning) return
+        elapsedSeconds = currentSeconds()
+        timerRunning = false
+        startedAt = 0L
+        timerHandler.removeCallbacks(timerTick)
+        publishTimer()
+        saveTimer()
+    }
+
+    private fun halfTime() {
+        pauseTimer()
+        elapsedSeconds = 45L * 60L
+        publishTimer()
+        saveTimer()
+    }
+
+    private fun secondHalf() {
+        if (currentSeconds() < 45L * 60L) elapsedSeconds = 45L * 60L
+        timerRunning = false
+        startedAt = 0L
+        saveTimer()
+        startTimer()
+        publishTimer()
+    }
+
+    private fun fullTime() {
+        pauseTimer()
+        if (elapsedSeconds < 90L * 60L) elapsedSeconds = 90L * 60L
+        publishTimer()
+        saveTimer()
+    }
+
+    private fun resetTimer() {
+        timerHandler.removeCallbacks(timerTick)
+        timerRunning = false
+        startedAt = 0L
+        elapsedSeconds = 0L
+        publishTimer()
+        saveTimer()
+    }
+
+    override fun onDestroy() {
+        timerHandler.removeCallbacks(timerTick)
+        super.onDestroy()
     }
 
     private fun value(edit: EditText, fallback: String) = edit.text.toString().trim().ifBlank { fallback }
